@@ -68,7 +68,7 @@ internal fun ChannelVersionsDialog(
         when {
             list == null -> Text(stringResource(R.string.live_versions_loading), style = stageText(19, 500), color = StageColors.Muted)
             !hasChoices -> Text(stringResource(R.string.live_versions_none), style = stageText(19, 500), color = StageColors.Muted)
-            else -> list.forEachIndexed { index, v ->
+            else -> list.orEmpty().forEachIndexed { index, v ->
                 StagePopupOption(
                     title = v.name,
                     subtitle = listOfNotNull(v.categoryName, v.playlistName).joinToString(separator).ifBlank { null },

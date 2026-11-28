@@ -297,11 +297,22 @@ fun LiveScreen(
     // still has focus, and the newest press cancels the step still in flight.
     var stepTarget by remember { mutableStateOf<Int?>(null) }
     var stepJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    fun stepTo(i: Int) {
+    // Read here, in composition: stepTo runs in a coroutine, where a composable getter cannot be read.
+    val animateSteps = tv.own.owntv.ui.theme.animationsOn
+    fun stepTo(i: Int, smooth: Boolean = false) {
         stepTarget = i
         stepJob?.cancel()
         stepJob = scope.launch {
             val info = effectiveListState.layoutInfo
+            // One press (not a held key): move the focus and let the list glide after it, as on Apple
+            // TV. The edge spec keeps a row of room ahead, so the next row is already laid out and the
+            // focus change scrolls the list with an animation. A held key keeps the instant steps below,
+            // which never fall behind the repeat rate.
+            if (smooth && animateSteps && info.visibleItemsInfo.any { it.index == i }) {
+                runCatching { rowFocus(i).requestFocus() }
+                stepTarget = null
+                return@launch
+            }
             val row = info.visibleItemsInfo.firstOrNull { it.index == i }
             val step = ((info.visibleItemsInfo.firstOrNull()?.size ?: 0) + info.mainAxisItemSpacing).toFloat()
             val delta = when {
@@ -860,8 +871,8 @@ fun LiveScreen(
                                             }
                                             // ▲/▼ step by row number, not by focus search: a held key outran the
                                             // lazy list at the edge or a page boundary and stopped.
-                                            androidx.compose.ui.input.key.Key.DirectionDown -> (stepTarget ?: index).let { from -> from + 1 < channels.itemCount && run { stepTo(from + 1); true } }
-                                            androidx.compose.ui.input.key.Key.DirectionUp -> (stepTarget ?: index).let { from -> from > 0 && run { stepTo(from - 1); true } }
+                                            androidx.compose.ui.input.key.Key.DirectionDown -> (stepTarget ?: index).let { from -> from + 1 < channels.itemCount && run { stepTo(from + 1, smooth = e.nativeKeyEvent.repeatCount == 0); true } }
+                                            androidx.compose.ui.input.key.Key.DirectionUp -> (stepTarget ?: index).let { from -> from > 0 && run { stepTo(from - 1, smooth = e.nativeKeyEvent.repeatCount == 0); true } }
                                             else -> false
                                         }
                                     },

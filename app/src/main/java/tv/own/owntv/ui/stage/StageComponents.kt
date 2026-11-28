@@ -44,6 +44,12 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import tv.own.owntv.ui.theme.animationsOn
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.TransformOrigin
@@ -173,25 +179,58 @@ fun StageSurface(
     ) { content(focused) }
 }
 
-/** The PRIMARY (1.04) and POSTER (1.08, from 50% 40%) lift; FX and FILLED stay put. An episode lifts 1.06 from 50% 30%. */
+/**
+ * The Apple TV-style focus lift: the focused item grows on a soft spring (a touch of overshoot, then
+ * it settles) and artwork rises off the page. POSTER 1.08 from 50% 40%, an episode 1.06 from 50% 30%,
+ * PRIMARY 1.05, FILLED 1.02 (the rows and grids leave room for exactly these); FX rows stay put so lists keep their alignment. Animations Off = a snap.
+ */
 @Composable
 private fun Modifier.stageLift(focused: Boolean, style: StageFocus, episode: Boolean = false): Modifier {
     val lift = when {
         episode -> 1.06f
-        style == StageFocus.PRIMARY -> 1.04f
         style == StageFocus.POSTER -> 1.08f
+        style == StageFocus.PRIMARY -> 1.05f
+        style == StageFocus.FILLED -> 1.02f
         else -> 1f
     }
-    val scale by animateFloatAsState(if (focused) lift else 1f, ownTvTween(170), label = "stageLift")
+    val spec: AnimationSpec<Float> = if (animationsOn) spring(dampingRatio = LIFT_DAMPING, stiffness = LIFT_STIFFNESS) else snap()
+    val scale by animateFloatAsState(if (focused) lift else 1f, spec, label = "stageLift")
+    val rises = episode || style == StageFocus.POSTER
     return graphicsLayer {
         scaleX = scale
         scaleY = scale
+        // GraphicsLayerScope is a Density, so the rise converts to pixels right here.
+        if (rises && lift > 1f) translationY = -LIFT_RISE.mpx.toPx() * ((scale - 1f) / (lift - 1f))
         transformOrigin = when {
             episode -> TransformOrigin(0.5f, 0.3f)
             style == StageFocus.POSTER -> TransformOrigin(0.5f, 0.4f)
             else -> TransformOrigin.Center
         }
     }
+}
+
+/** Below 1 the lift overshoots a little before it settles, as on Apple TV; stiffness sets its pace. */
+private const val LIFT_DAMPING = 0.7f
+private const val LIFT_STIFFNESS = 420f
+/** How far focused artwork rises, in design pixels. */
+private const val LIFT_RISE = 4
+
+/**
+ * Apple TV's focus sheen: a soft diagonal light across focused artwork, brightest at the top-left
+ * corner. Drawn over the artwork and inside its rounded corners only, so rings and glows are untouched.
+ */
+private fun Modifier.stageShine(focused: Boolean, radius: Dp): Modifier = if (!focused) this else drawWithContent {
+    drawContent()
+    drawRoundRect(
+        Brush.linearGradient(
+            0f to Color.White.copy(alpha = 0.24f),
+            0.42f to Color.White.copy(alpha = 0.05f),
+            0.6f to Color.Transparent,
+            start = Offset.Zero,
+            end = Offset(size.width, size.height),
+        ),
+        cornerRadius = CornerRadius(radius.toPx()),
+    )
 }
 
 private fun Modifier.stageClickable(
@@ -819,6 +858,7 @@ fun StagePoster(
         Box(
             Modifier
                 .size(width, height)
+                .stageShine(focused, r)
                 .then(
                     if (focused) {
                         Modifier.stageFocusDecor(StageFocus.POSTER, r, accent, LocalStagePalette.current)
@@ -893,6 +933,7 @@ fun StageStill(
         Box(
             Modifier
                 .size(width, height)
+                .stageShine(focused, r)
                 .then(
                     if (focused) {
                         Modifier.stageFocusDecor(StageFocus.POSTER, r, accent, LocalStagePalette.current)
@@ -967,6 +1008,7 @@ fun StageEpisode(
         Box(
             Modifier
                 .size(width, height)
+                .stageShine(focused, r)
                 .then(
                     if (focused) {
                         Modifier.stageFocusDecor(StageFocus.POSTER, r, accent, LocalStagePalette.current)
