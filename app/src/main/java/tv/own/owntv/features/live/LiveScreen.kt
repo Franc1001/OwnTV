@@ -148,6 +148,10 @@ fun LiveScreen(
     val previewOnOk by vm.livePreviewOnOk.collectAsStateWithLifecycle()
     val paneChannel by vm.paneChannel.collectAsStateWithLifecycle()
     val channels = vm.channels.collectAsLazyPagingItems()
+    // Versions of one channel folded into one row, and how OK treats such a row (see ChannelMerge.kt).
+    val mergedChannels by vm.mergedChannels.collectAsStateWithLifecycle()
+    val mergeMode by ChannelMergeSetting.mode.collectAsStateWithLifecycle()
+    var versionsFor by remember { mutableStateOf<ChannelEntity?>(null) }
     val moveState by vm.moveState.collectAsStateWithLifecycle()
     val categoryMoveState by vm.categoryMoveState.collectAsStateWithLifecycle()
 
@@ -834,6 +838,7 @@ fun LiveScreen(
                                     isFavorite = favoriteIds.contains(channel.id),
                                     showNumber = showChannelNumbers,
                                     mark = playlistMarks[channel.sourceId],
+                                    versionCount = mergedChannels.countOf(channel.id),
                                     modifier = Modifier.gridFocusTarget(
                                         itemId = channel.id, index = index,
                                         contextId = contextChannelId, contextFocus = contextFocus,
@@ -865,7 +870,9 @@ fun LiveScreen(
                                         if (rememberLive) perCategoryChannelIds[selectedKey] = channel.id
                                     },
                                     onClick = {
-                                        when (okAction(previewOnOk, effectivePreview && previewShown, paneChannel?.id, channel.id)) {
+                                        if (mergeMode == MergeMode.ASK && mergedChannels.countOf(channel.id) > 1) {
+                                            contextChannelId = channel.id; versionsFor = channel
+                                        } else when (okAction(previewOnOk, effectivePreview && previewShown, paneChannel?.id, channel.id)) {
                                             OkAction.PREVIEW -> vm.playPreview(channel)
                                             OkAction.WATCH -> {
                                                 vm.watchFullscreen(channel, channels.itemSnapshotList.items.filterNotNull())
@@ -1050,6 +1057,8 @@ fun LiveScreen(
             onRecord = { if (ch.id in recordingChannelIds) vm.stopRecordingOn(ch) else vm.recordNow(ch); contextChannel = null },
             onScheduleRecord = { schedulingChannel = ch; contextChannel = null },
             onDetails = { programmeDay = 0; programmeDetails = ch; contextChannel = null },
+            versionCount = mergedChannels.countOf(ch.id),
+            onVersions = { versionsFor = ch; contextChannel = null },
             onPlayExternal = { vm.playExternal(ch); contextChannel = null },
             // Only offered once Multiview is switched on. Adding is silent apart from the toast: the
             // grid opens when the user plays a channel, which is the gesture that says "now".
@@ -1083,6 +1092,19 @@ fun LiveScreen(
             onRemoveFromHistory = { vm.removeFromHistory(ch.id); contextChannel = null },
             onRemoveFromCategory = (selectedKey as? LiveKey.Custom)?.let { k -> { vm.removeFromCustomCategory(ch, k); contextChannel = null } },
             onDismiss = { contextChannel = null },
+        )
+    }
+
+    versionsFor?.let { ch ->
+        ChannelVersionsDialog(
+            channel = ch,
+            playingId = previewChannel?.id,
+            onPick = { picked ->
+                versionsFor = null
+                vm.watchFullscreen(picked, channels.itemSnapshotList.items.filterNotNull())
+                if (!externalPlayerOn) onFullscreen()
+            },
+            onDismiss = { versionsFor = null },
         )
     }
 
@@ -1219,6 +1241,9 @@ private fun ChannelContextMenu(
     onRemoveFromCategory: (() -> Unit)?,
     // This channel's Program details page (a TV-only action in core's catalogue).
     onDetails: () -> Unit,
+    // How many versions the row stands for (1 = none merged into it), and the Versions window.
+    versionCount: Int,
+    onVersions: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
@@ -1231,6 +1256,7 @@ private fun ChannelContextMenu(
     val watch = 0; val chan = 1; val guide = 2; val organise = 3; val details = 4
     val actions = buildList {
         add(MenuAction("programme_details", stringResource(R.string.content_programme_details), OwnTVIcon.INFO, group = details, onClick = onDetails))
+        add(MenuAction(VERSIONS_ACTION, stringResource(R.string.live_menu_versions), OwnTVIcon.SWAP, group = watch, onClick = onVersions))
         if (channel.catchup) add(MenuAction("catchup", stringResource(if (hasGuide) R.string.content_channel_archive else R.string.content_catchup), OwnTVIcon.REWIND, group = watch, onClick = onCatchup))
         // Record this channel from now. The guide's Record needs a programme, so a channel
         // the provider publishes no guide for can only be recorded from here. While it records, the
@@ -1257,7 +1283,8 @@ private fun ChannelContextMenu(
             add(MenuAction("remove_from_category", stringResource(R.string.content_remove_from_category), OwnTVIcon.CLOSE, group = organise, onClick = onRemoveFromCategory))
         }
     }
-    val values = mapOf("catchup" to catchupValue, "match_epg" to matchValue, "epg_offset" to offsetValue)
+    val versionsValue = versionCount.takeIf { it > 1 }?.let { pluralStringResource(R.plurals.live_versions_count, it, it) }
+    val values = mapOf("catchup" to catchupValue, "match_epg" to matchValue, "epg_offset" to offsetValue, VERSIONS_ACTION to versionsValue)
     val groupLabels = listOf(
         stringResource(R.string.content_menu_group_watch),
         stringResource(R.string.content_menu_group_channel),
@@ -1599,3 +1626,6 @@ internal fun liveEpgShiftLabel(minutes: Int): String {
         )
     }
 }
+
+/** The channel menu's Versions entry: its key in the menu layout. */
+private const val VERSIONS_ACTION = "versions"

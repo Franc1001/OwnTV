@@ -712,6 +712,41 @@ class LiveViewModel(
         .map { it.second }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), defaultRail)
 
+    /**
+     * The versions of each channel in the open provider folder, folded into one row (see
+     * [ChannelMergeSetting]). Hidden channels and categories are left out first, so a hidden version
+     * never takes the row's place. Other lists (All, Favorites, History, search) stay as they are.
+     */
+    val mergedChannels: StateFlow<MergedChannels> = combine(
+        _selected,
+        ctx,
+        ChannelMergeSetting.mode,
+        custResolved.filterNotNull(),
+    ) { key, c, mode, cs -> MergeArgs(key, c, mode, cs) }
+        .mapLatest { a -> mergeFolder(a) }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, MergedChannels.EMPTY)
+
+    private data class MergeArgs(val key: LiveKey, val ctx: Ctx, val mode: MergeMode, val cs: CustState)
+
+    private suspend fun mergeFolder(a: MergeArgs): MergedChannels {
+        val key = a.key
+        if (a.mode == MergeMode.OFF || key !is LiveKey.Folder) return MergedChannels.EMPTY
+        return withContext(Dispatchers.Default) {
+            try {
+                val list = channelDao.snapshotByCategoryManual(
+                    key.id, a.ctx.profileId, folderContextKeys.value[key.id].orEmpty(), false, MERGE_SCAN_LIMIT,
+                ).filter { isChannelVisible(it, a.cs.cust, a.cs.hiddenCats, key) }
+                ChannelMerger.merge(list, a.ctx.sourceIds)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w(TAG, "channel merge failed: ${e.message}")
+                MergedChannels.EMPTY
+            }
+        }
+    }
+
     val channels: Flow<PagingData<ChannelEntity>> = combine(
         _selected,
         ctx,
@@ -722,13 +757,18 @@ class LiveViewModel(
         // Rebuild the pager when a folder gains/loses manual order: the fast-path plain
         // PagingSource doesn't observe content_order, so the switch must recreate it.
         .combine(orderedContexts) { args, _ -> args }
-        .flatMapLatest { (key, c, query, sort, cs) ->
+        // Merged versions: the folded-in rows leave the list; the row that stays shows their count.
+        .combine(mergedChannels) { args, merged -> args.copy(merged = merged) }
+        .flatMapLatest { args ->
+            val (key, c, query, sort, cs) = args
+            val folded = args.merged.hidden
             // Customizations are applied to each fresh PagingData inside the pager chain — a PagingData
             // that the UI already collected must never be re-transformed (Paging forbids re-collection,
             // which is why hiding a channel used to crash). A customization change re-creates the pager.
             Pager(PagingConfig(pageSize = 80, prefetchDistance = 40, initialLoadSize = 120, maxSize = 400)) {
                 pagingSource(key, c, query, sort)
-            }.flow.map { paging ->
+            }.flow.map { raw ->
+                val paging = if (folded.isEmpty()) raw else raw.filter { it.id !in folded }
                 val cust = cs.cust
                 val hiddenCats = cs.hiddenCats
                 val movedFrom = cust.movedFromOrigin
@@ -746,7 +786,14 @@ class LiveViewModel(
         }
         .cachedIn(viewModelScope)
 
-    private data class Args(val key: LiveKey, val ctx: Ctx, val query: String, val sort: SettingsRepository.SortMode, val cs: CustState)
+    private data class Args(
+        val key: LiveKey,
+        val ctx: Ctx,
+        val query: String,
+        val sort: SettingsRepository.SortMode,
+        val cs: CustState,
+        val merged: MergedChannels = MergedChannels.EMPTY,
+    )
 
     /** Hide the focused channel from all lists (undo via Settings → Customize → Hidden channels). */
     fun hideChannel(channel: ChannelEntity) {
@@ -2442,6 +2489,8 @@ class LiveViewModel(
         // In-player channel lists: one category is normally far smaller, but cap the uncategorized
         // → All Channels fallback so a huge playlist can't be pulled into memory on every tune.
         const val ZAP_LIST_LIMIT = 2_000
+        // Channel merging reads the whole open folder; a folder past this is merged in its first part.
+        const val MERGE_SCAN_LIMIT = 5_000
 
         // The CH+/- timing constants (ZAP_TUNE_DELAY_MS, ZAP_ISOLATED_PRESS_MS) live in ZapTuneDelay.kt.
         const val HISTORY_LIST_LIMIT = 30

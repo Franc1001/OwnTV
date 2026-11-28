@@ -147,6 +147,8 @@ internal fun LiveStageRow(
     modifier: Modifier = Modifier,
     nowMs: Long = System.currentTimeMillis(),
     trailing: (@Composable () -> Unit)? = null,
+    /** How many versions of the channel this row stands for (merged rows); 1 = just itself. */
+    versionCount: Int = 1,
 ) {
     StageRow(
         onClick = onClick,
@@ -187,6 +189,7 @@ internal fun LiveStageRow(
         if (trailing != null) trailing()
         else Row(horizontalArrangement = Arrangement.spacedBy(8.mpx), verticalAlignment = Alignment.CenterVertically) {
             name.tags.forEach { StageTag(it) }
+            if (versionCount > 1) StageTag(pluralStringResource(R.plurals.live_versions_count, versionCount, versionCount), tint = stageAccent.accent)
             if (channel.catchup) OwnTVIcon(OwnTVIcon.REWIND, StageColors.Dim, Modifier.size(22.mpx))
             if (isFavorite) OwnTVIcon(OwnTVIcon.FAVORITE, stageAccent.accent, Modifier.size(22.mpx), filled = true)
             mark?.let { StagePlaylistMark(it) }
