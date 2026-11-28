@@ -88,6 +88,7 @@ fun ManageSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     var confirmDelete by remember { mutableStateOf<SourceEntity?>(null) }
     var resyncChoice by remember { mutableStateOf<SourceEntity?>(null) }
     var nameCleanup by remember { mutableStateOf<SourceEntity?>(null) }
+    var backupServers by remember { mutableStateOf<SourceEntity?>(null) }
     // Set while the "this will stop playback and take a while" confirmation is on screen.
     var confirmRetest by remember { mutableStateOf<SourceEntity?>(null) }
     val addFocus = remember { FocusRequester() }
@@ -339,12 +340,19 @@ fun ManageSourcesScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                         onTest = { contextId = source.id; contextIndex = index; vm.testSource(source) },
                         onResync = { contextId = source.id; contextIndex = index; resyncChoice = source },
                         onCleanNames = { contextId = source.id; contextIndex = index; nameCleanup = source },
+                        onBackupServers = if (source.type == SourceType.XTREAM) {
+                            { contextId = source.id; contextIndex = index; backupServers = source }
+                        } else {
+                            null
+                        },
                         onCancelSync = { contextId = source.id; contextIndex = index; vm.cancelResync(source) },
                         onDelete = { contextId = source.id; contextIndex = index; confirmDelete = source },
                     )
                 }
             }
         }
+
+        backupServers?.let { src -> BackupServersDialog(src, onDismiss = { backupServers = null }) }
 
         nameCleanup?.let { src -> ChannelNameCleanupHost(src, onNeedsResync = { vm.resync(it) }, onDismiss = { nameCleanup = null }) }
 
@@ -410,6 +418,7 @@ private fun SourceRow(
     onTest: () -> Unit,
     onResync: () -> Unit,
     onCleanNames: () -> Unit,
+    onBackupServers: (() -> Unit)?,
     onCancelSync: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -452,6 +461,9 @@ private fun SourceRow(
         // "Info", not "Test": the expensive measurement lives behind Re-test inside the popup.
         StageAction(OwnTVIcon.INFO, stringResource(R.string.settings_sources_info), onTest),
         StageAction(OwnTVIcon.SPARKLE, stringResource(R.string.settings_sources_clean_names), onCleanNames),
+    ) + listOfNotNull(
+        onBackupServers?.let { StageAction(OwnTVIcon.NETWORK, stringResource(R.string.settings_sources_backup_servers), it) },
+    ) + listOf(
         StageAction(OwnTVIcon.TRASH, stringResource(R.string.settings_sources_delete), onDelete, danger = true),
     )
     StageSettingRow(

@@ -44,7 +44,9 @@ android {
     }
 
     defaultConfig {
-        applicationId = "tv.own.owntv"
+        // OwnTV Franc: a personal build that installs next to the official OwnTV instead of over it.
+        applicationId = "tv.own.owntv.franc"
+        resValue("string", "app_name", "OwnTV Franc")
         minSdk = 26
         targetSdk = 36
         // CI injects these from the git tag (see .github/workflows/android.yml) so releases never
@@ -179,6 +181,8 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        // For the "OwnTV Franc" app_name in defaultConfig (off by default since AGP 9).
+        resValues = true
     }
 
     androidResources {
